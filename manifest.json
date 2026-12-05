@@ -1,0 +1,10 @@
+{
+  "id": "codex-voice",
+  "name": "codex voice",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Live full-duplex voice sessions with Codex right inside Obsidian.",
+  "author": "Caleb Ditchfield",
+  "authorUrl": "https://0xklob.com",
+  "isDesktopOnly": true
+}
