@@ -4,6 +4,7 @@ import { readVoiceCatalog, type VoiceCatalog } from './codex/CodexVoiceCatalog';
 import { createDefaultSettings, mergeSettings, type CodexVoiceSettings } from './settings';
 import { CodexVoiceSettingTab } from './ui/SettingsTab';
 import { VIEW_TYPE_CODEX_VOICE, VoiceView } from './ui/VoiceView';
+import { RainbowController } from './ui/rainbow';
 import { CodexRealtimeSession } from './voice/CodexRealtimeSession';
 
 const MAX_NOTE_CONTEXT_CHARS = 12_000;
@@ -11,6 +12,7 @@ const MAX_NOTE_CONTEXT_CHARS = 12_000;
 export default class CodexVoicePlugin extends Plugin {
   settings: CodexVoiceSettings = createDefaultSettings();
   session!: CodexRealtimeSession;
+  readonly rainbow = new RainbowController();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -58,6 +60,7 @@ export default class CodexVoicePlugin extends Plugin {
   }
 
   onunload(): void {
+    this.rainbow.dispose();
     this.session?.dispose();
   }
 

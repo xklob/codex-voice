@@ -2,12 +2,21 @@ import { ItemView, type WorkspaceLeaf } from 'obsidian';
 import { getVoiceDisplayName } from '../codex/CodexVoiceCatalog';
 import type CodexVoicePlugin from '../main';
 import type { TranscriptEntry, VoiceSessionSnapshot } from '../voice/CodexRealtimeSession';
+import {
+  KonamiSequenceTracker,
+  RAINBOW_CLASS,
+  hasBlockingOverlay,
+  isEditableControlElement,
+} from './rainbow';
 
 export const VIEW_TYPE_CODEX_VOICE = 'codex-voice-view';
 
 export class VoiceView extends ItemView {
   private readonly plugin: CodexVoicePlugin;
   private unsubscribe: (() => void) | null = null;
+  private unsubscribeRainbow: (() => void) | null = null;
+  private teardownRainbowEvents: (() => void) | null = null;
+  private readonly konamiTracker = new KonamiSequenceTracker();
 
   private stateBadgeEl!: HTMLElement;
   private voiceMetaEl!: HTMLElement;
@@ -48,6 +57,7 @@ export class VoiceView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.buildDom();
+    this.bindRainbow();
     this.unsubscribe = this.plugin.session.subscribe((snapshot) => {
       this.renderSnapshot(snapshot);
     });
@@ -57,7 +67,83 @@ export class VoiceView extends ItemView {
   async onClose(): Promise<void> {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unbindRainbow();
     this.contentEl.empty();
+  }
+
+  private bindRainbow(): void {
+    this.unbindRainbow();
+    const syncRainbow = (enabled: boolean) => {
+      this.contentEl.classList.toggle(RAINBOW_CLASS, enabled);
+    };
+    syncRainbow(this.plugin.rainbow.isEnabled());
+    this.unsubscribeRainbow = this.plugin.rainbow.subscribe(syncRainbow);
+
+    const doc = this.contentEl.ownerDocument;
+    const win = doc.defaultView;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target =
+        event.target && typeof event.target === 'object' && 'nodeType' in event.target
+          ? (event.target as Node)
+          : null;
+      const activeEl = doc.activeElement;
+      const focusNode =
+        target && target !== doc.body && target !== doc.documentElement ? target : activeEl;
+      const viewHasFocus =
+        (focusNode !== null && this.containerEl.contains(focusNode)) ||
+        (this.app.workspace.getActiveViewOfType(VoiceView) === this &&
+          (activeEl === null || activeEl === doc.body || activeEl === doc.documentElement));
+
+      if (!viewHasFocus) {
+        this.konamiTracker.reset();
+        return;
+      }
+
+      const result = this.konamiTracker.handleKey({
+        key: event.key,
+        repeat: event.repeat,
+        defaultPrevented: event.defaultPrevented,
+        isComposing: event.isComposing,
+        altKey: event.altKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        inEditableControl: isEditableControlElement(focusNode),
+        hasBlockingOverlay: hasBlockingOverlay(doc),
+        isRainbowEnabled: this.plugin.rainbow.isEnabled(),
+      });
+
+      if (result.preventDefault) {
+        event.preventDefault();
+      }
+      if (result.action === 'toggle') {
+        this.plugin.rainbow.toggle();
+      } else if (result.action === 'exit') {
+        this.plugin.rainbow.setEnabled(false);
+      }
+    };
+
+    const onBlur = () => {
+      this.konamiTracker.reset();
+    };
+
+    doc.addEventListener('keydown', onKeyDown);
+    win?.addEventListener('blur', onBlur);
+
+    this.teardownRainbowEvents = () => {
+      doc.removeEventListener('keydown', onKeyDown);
+      win?.removeEventListener('blur', onBlur);
+    };
+  }
+
+  private unbindRainbow(): void {
+    this.unsubscribeRainbow?.();
+    this.unsubscribeRainbow = null;
+    this.teardownRainbowEvents?.();
+    this.teardownRainbowEvents = null;
+    this.konamiTracker.reset();
+    this.contentEl.classList.remove(RAINBOW_CLASS);
   }
 
   refreshViewSettings(): void {
@@ -68,12 +154,18 @@ export class VoiceView extends ItemView {
     const root = this.contentEl;
     root.empty();
     root.addClass('cv-root');
+    root.tabIndex = -1;
 
     // Header: codex voice // <state>
     const header = root.createDiv({ cls: 'cv-header' });
     const title = header.createEl('h2', { cls: 'cv-title' });
-    title.createSpan({ text: 'codex voice' });
-    title.createSpan({ cls: 'cv-sep', text: ' // ' });
+    title.createSpan({ text: 'codex voice ' });
+    title.createSpan({
+      cls: 'cv-sep',
+      text: '//',
+      attr: { 'data-konami-ink': '', 'aria-hidden': 'true' },
+    });
+    title.createSpan({ text: ' ' });
     this.stateBadgeEl = title.createSpan({ cls: 'cv-state-badge', text: 'idle' });
 
     // Metadata cells: voice // <name> & status // <detail>
